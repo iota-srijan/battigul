@@ -77,3 +77,7 @@ the same live events arriving on both servers.
 - **No real meters and no real SMS.** A message to a home is a row in the `notification` table.
 - **No login.** Anyone who can reach a server can send crews home. The rate limit trusts the `X-Client-Id` header, which a real attacker would simply change.
 - **The thresholds** (60% dark means failed, and so on) are sensible guesses. They were not tuned on real outage data.
+
+## License
+
+[MIT](LICENSE)
