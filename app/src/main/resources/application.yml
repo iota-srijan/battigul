@@ -1,0 +1,100 @@
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+  tomcat:
+    accept-count: 2000
+    max-connections: 20000
+
+spring:
+  application:
+    name: battigul
+  threads:
+    virtual:
+      enabled: true
+  data:
+    redis:
+      repositories:
+        enabled: false   # plain commands only
+  lifecycle:
+    timeout-per-shutdown-phase: 10s
+  flyway:
+    locations: classpath:db/battigul
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:54340/battigul}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 30
+      connection-timeout: 5000
+
+logging:
+  level:
+    org.apache.kafka: WARN
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
+  health:
+    redis:
+      enabled: false   # the app works without Redis, so losing it must not mark the app as down
+
+battigul:
+  instance-id: ${INSTANCE_ID:app-1}
+  kafka: ${KAFKA_BOOTSTRAP:localhost:19092}
+  redis:
+    host: ${REDIS_HOST:localhost}
+    port: ${REDIS_PORT:16379}
+  partitions: 12
+  # Used only when the database is empty.
+  city:
+    substations: 2
+    feeders: 5
+    transformers: 5
+    homes: 50
+    metered-percent: 80
+  crews-per-zone: 2
+  detector:
+    enabled: true
+    threads: 3
+    session-timeout: 10s
+    checkpoint-every: 5s
+    recheck-every: 2s
+    citizen-window: 10m
+    silent-after: 35m      # a bit more than two missed heartbeats of 15 minutes
+    settle: 60s
+    suspect-expiry: 10m
+  dispatch:
+    enabled: true
+    every: 500ms
+    wait-before-sending: 15s   # small outages often turn out to be part of a bigger one
+    lease: 5s
+    strategy: NEAREST
+    radius-km: 25
+    close-after: 10m
+  cache:
+    mode: PROTECTED   # OFF, NAIVE or PROTECTED
+    fresh: 5s
+    keep: 60s
+  reports:
+    window: 10m
+    per-minute: 20
+
+---
+# Short times for demos and tests, so a whole power cut fits into a minute.
+spring:
+  config:
+    activate:
+      on-profile: fast
+battigul:
+  detector:
+    session-timeout: 6s
+    checkpoint-every: 1s
+    recheck-every: 500ms
+    silent-after: 90s
+    settle: 8s
+    suspect-expiry: 30s
+  dispatch:
+    wait-before-sending: 3s
+    close-after: 60s

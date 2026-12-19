@@ -1,0 +1,8 @@
+target/
+*.log
+.idea/
+*.iml
+.vscode/
+.env
+*.class
+hs_err_pid*

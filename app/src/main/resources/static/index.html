@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>BattiGul live map</title>
+<style>
+:root{color-scheme:dark;--bg:#141126;--panel:#1f1a38;--line:#39325c;--ink:#f3efff;--soft:#b5abd6;--lit:#ffd36b;--check:#e08a3c;--out:#ff5d73}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:1240px;margin:auto;padding:24px 16px 48px;display:grid;gap:24px;grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+header{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 32px;align-items:baseline}
+h1{font-size:34px;line-height:1.1;margin:0}h2{font-size:19px;margin:0 0 10px}h3{font-size:16px;margin:0}
+p{margin:0}#hint{margin-bottom:14px}.soft{color:var(--soft);font-size:14px}
+.substation{border-top:1px solid var(--line);padding:14px 0 20px}
+.feeder{display:grid;grid-template-columns:76px minmax(0,1fr);gap:10px;align-items:center;margin-top:10px}
+.row{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--soft)}:focus-visible{outline:3px solid var(--lit);outline-offset:2px}
+button:disabled{cursor:default;opacity:.6}
+.t{padding:8px;text-align:left;font-size:13px}
+.windows{display:grid;grid-template-columns:repeat(5,1fr);gap:3px;margin-bottom:5px}
+.windows i{height:8px;border-radius:1px;background:var(--lit)}
+.CHECKING .windows i{background:var(--check)}.OUTAGE .windows i{background:#352d58}
+.OUTAGE{border-color:var(--out)}.CHECKING{border-color:var(--check)}
+.feeder>button.OUTAGE,.name.OUTAGE{color:var(--out)}
+aside{display:grid;gap:28px;align-content:start}
+ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}li{overflow-wrap:anywhere}
+li b{font-weight:600}.red{color:var(--out)}
+form{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+input{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:6px 12px;flex:1 1 150px}
+#answer{min-height:3em;font-size:17px}
+@media(max-width:800px){main{grid-template-columns:minmax(0,1fr)}.feeder{grid-template-columns:minmax(0,1fr)}.row{gap:6px}.t{padding:6px}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="headline">Loading the city…</h1>
+    <p class="soft" id="connection">Connecting…</p>
+  </header>
+  <section>
+    <h2>The grid, as BattiGul sees it</h2>
+    <p class="soft" id="hint"></p>
+    <div id="map"></div>
+  </section>
+  <aside>
+    <section>
+      <h2>Is it only my house?</h2>
+      <form id="ask">
+        <input id="home" aria-label="Home number" value="S1-F2-T3-H05" spellcheck="false">
+        <button>Check</button>
+        <button type="button" id="dark">My power is out</button>
+        <button type="button" id="back">It is back</button>
+      </form>
+      <p id="answer" aria-live="polite"></p>
+      <p class="soft" id="said"></p>
+    </section>
+    <section><h2>Open outages</h2><ul id="open"></ul></section>
+    <section><h2>Crews</h2><ul id="crews"></ul></section>
+    <section><h2>What happened</h2><ul id="log"></ul></section>
+  </aside>
+</main>
+<script>
+{
+const SIMULATOR = 'http://localhost:8090';
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const get = async path => { const r = await fetch(path); if (!r.ok) throw new Error(r.status === 404 ? 'not found' : 'status ' + r.status); return r.json(); };
+const time = t => new Date(t).toLocaleTimeString();
+const buttons = new Map();      // node id -> its button
+const parentOf = new Map();
+let broken = null;              // what is really broken; null when the simulator is not running
+
+async function simulator(path, method) {
+  try { broken = (await (await fetch(SIMULATOR + path, {method})).json()).broken; } catch { broken = null; }
+  $('hint').textContent = broken ? 'Click a transformer, feeder or substation to break it. Click again to repair it.'
+                                 : 'Start the simulator to break things from here.';
+  for (const b of buttons.values()) b.disabled = !broken;
+}
+function nodeButton(id, cls) {
+  const b = el('button', null, cls);
+  b.addEventListener('click', () => simulator((broken.includes(id) ? '/repair/' : '/cut/') + id, 'POST'));
+  buttons.set(id, b);
+  return b;
+}
+async function drawMap() {
+  const nodes = await get('/api/grid');
+  const under = id => nodes.filter(n => n.parentId === id);
+  nodes.forEach(n => parentOf.set(n.id, n.parentId));
+  for (const s of under(null)) {
+    const box = el('div', null, 'substation');
+    const name = nodeButton(s.id); name.textContent = 'Substation ' + s.id; box.append(name);
+    for (const f of under(s.id)) {
+      const line = el('div', null, 'feeder'), row = el('div', null, 'row');
+      const fb = nodeButton(f.id); fb.textContent = f.id;
+      for (const t of under(f.id)) {
+        const b = nodeButton(t.id, 't'), w = el('div', null, 'windows');
+        for (let i = 0; i < 10; i++) w.append(el('i'));
+        b.append(w, el('span', t.id.split('-').pop())); b.setAttribute('aria-label', 'Transformer ' + t.id);
+        row.append(b);
+      }
+      line.append(fb, row); box.append(line);
+    }
+    $('map').append(box);
+  }
+}
+async function refresh() {
+  const [open, crews] = await Promise.all([get('/api/outages/open'), get('/api/crews')]);
+  const state = new Map(open.map(o => [o.nodeId, o.status === 'SUSPECTED' ? 'CHECKING' : 'OUTAGE']));
+  for (const [id, b] of buttons) {
+    let s = null;
+    for (let n = id; n; n = parentOf.get(n)) if (state.has(n) && s !== 'OUTAGE') s = state.get(n);
+    b.classList.remove('CHECKING', 'OUTAGE'); if (s) b.classList.add(s);
+  }
+  const sure = open.filter(o => o.status !== 'SUSPECTED'), homes = sure.reduce((n, o) => n + o.homesAffected, 0);
+  $('headline').textContent = sure.length ? `${homes} homes without power, ${sure.length} ${sure.length === 1 ? 'outage' : 'outages'}` : 'Everyone has power';
+  $('open').replaceChildren(...(open.length ? open.map(o => {
+    const li = el('li'); li.append(el('b', o.nodeId, o.status === 'SUSPECTED' ? '' : 'red'),
+      ` ${o.status === 'SUSPECTED' ? 'being checked' : o.crewId ? 'crew ' + o.crewId + ' is there' : 'waiting for a crew'}, ${o.homesAffected} homes, since ${time(o.openedAt)}`);
+    return li; }) : [el('li', 'None', 'soft')]));
+  $('crews').replaceChildren(...crews.map(c => el('li', c.id + (c.status === 'BUSY' ? ' is working on outage ' + c.outageId : c.status === 'AVAILABLE' ? ' is free' : ' is off duty'))));
+}
+async function ask() {
+  try {
+    const s = await get('/api/homes/' + encodeURIComponent($('home').value.trim()) + '/status');
+    $('answer').textContent = s.answer;
+    $('said').textContent = (s.yourReportAt ? 'You reported this at ' + time(s.yourReportAt) + '. ' : '') + s.neighboursReporting + ' neighbours reported no power.';
+  } catch (e) { $('answer').textContent = e.message === 'not found' ? 'There is no home with this number.' : 'Could not load the status.'; $('said').textContent = ''; }
+}
+async function report(kind) {
+  const r = await fetch('/api/reports', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({homeId: $('home').value.trim(), kind})});
+  const d = await r.json(); await ask(); $('said').textContent = d.message ?? d.detail ?? '';
+}
+const words = {SUSPECTED: 'is being checked', CONFIRMED: 'is down', CREW_ASSIGNED: 'got a crew', RESTORED: 'has power again', MERGED: 'is part of a bigger outage', DISMISSED: 'was a false alarm', CLOSED: 'was filed away'};
+function onEvent(e) {
+  const ev = JSON.parse(e.data), li = el('li', null, 'soft');
+  li.append(time(ev.at) + ' ', el('b', ev.nodeId), ' ' + (words[ev.type] ?? ev.type));
+  $('log').prepend(li); while ($('log').children.length > 12) $('log').lastChild.remove();
+  clearTimeout(onEvent.timer); onEvent.timer = setTimeout(update, 100);
+}
+const update = () => Promise.all([refresh(), ask()]).catch(() => { $('headline').textContent = 'Cannot reach BattiGul'; });
+
+$('ask').addEventListener('submit', e => { e.preventDefault(); ask(); });
+$('dark').addEventListener('click', () => report('NO_POWER'));
+$('back').addEventListener('click', () => report('POWER_BACK'));
+drawMap().then(() => { update(); simulator('/state', 'GET'); });
+const live = new EventSource('/api/live');
+live.addEventListener('outage', onEvent);
+live.onopen = () => { $('connection').textContent = 'Live'; };
+live.onerror = () => { $('connection').textContent = 'Connection lost, trying again'; };
+setInterval(() => { update(); simulator('/state', 'GET'); }, 15000);
+}
+</script>
+</body>
+</html>
